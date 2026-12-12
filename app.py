@@ -21,7 +21,6 @@ from src import indicateurs_derives as D
 from src.calculs import Valeur, derniere_valeur, proportion
 from src.collecte import charger_donnees, date_collecte, serie
 from src.config import BRICS, INDICATEURS, PAYS_AFRICAINS, PAYS_PAR_DEFAUT, SOURCES
-from src.voisins import libelle_voisins, voisins
 
 st.set_page_config(page_title="AfriData", page_icon="🌍", layout="centered",
                    initial_sidebar_state="collapsed")
@@ -84,19 +83,8 @@ def projections(version_fichier: float = 0.0) -> pd.DataFrame | None:
 
 
 @st.cache_data
-def crises_cache(version_fichier: float = 0.0) -> pd.DataFrame:
-    from src.crises import annees_de_crise
-    return annees_de_crise(donnees(version_fichier))
-
-
-@st.cache_data
-def moyenne_temps(code: str, groupe: str, ponderee: bool, version_fichier: float = 0.0) -> pd.DataFrame:
-    return D.moyenne_groupe_temps(donnees(version_fichier), code, groupe, ponderee=ponderee)
-
-
-@st.cache_data
-def barre_afrique(version_fichier: float = 0.0):
-    return D.sur_100_moyenne(donnees(version_fichier), list(PAYS_AFRICAINS))
+def moyenne_temps(code: str, groupe: str, version_fichier: float = 0.0) -> pd.DataFrame:
+    return D.moyenne_groupe_temps(donnees(version_fichier), code, groupe)
 
 
 @st.cache_data
@@ -230,10 +218,12 @@ def lignes_sujet(cle: str) -> tuple[dict, dict]:
         # Même population des deux côtés : les habitants des campagnes
         elec = derniere_valeur(d, "EG.ELC.ACCS.RU.ZS", pays)
         cft_r = derniere_valeur(d, "EG.CFT.ACCS.RU.ZS", pays)
-        poll = _v("AFD.POLLUANT.RU", 100 - cft_r.valeur, cft_r.annee, cft_r.nature) if cft_r else None
-        return (ligne_carte(elec, "Ont l'électricité, à la campagne", "habitant", "habitants"),
-                ligne_carte(poll, "Cuisinent avec des combustibles polluants (bois, charbon…), à la campagne",
-                            "habitant", "habitants"))
+        cite = ligne_carte(elec, "Ont l'électricité (campagne)", "habitant", "habitants", sur_100=True)
+        cache = ligne_carte(cft_r, "Cuisinent au gaz ou à l'électricité (campagne) ; les autres, au bois ou au charbon",
+                            "habitant", "habitants", sur_100=True)
+        if cft_r is not None and elec is not None and elec.valeur - cft_r.valeur >= D.SEUIL_CONTRADICTION:
+            cache["proportion_txt"] = "seulement " + cache["proportion_txt"]
+        return cite, cache
     scol = derniere_valeur(d, "AFD.SCOLARISES", pays)
     lire = D.savent_lire(d, pays)
     if lire:
@@ -262,24 +252,31 @@ if a_la_une:
     grand, unite, petit = "", "", ""
     if vc is not None:
         if a_la_une == "energie":
-            grand, unite, petit = f"{vc.valeur:.0f}", " %", "des habitants des campagnes cuisinent avec des combustibles polluants"
+            grand, unite, petit = f"{vc.valeur:.0f}", " sur 100", "habitants des campagnes cuisinent au gaz ou à l'électricité"
         elif a_la_une == "emploi":
             grand, unite, petit = f"{vc.valeur:.0f}", " sur 100", "adultes travaillent sans protection"
         else:
             grand, unite, petit = f"{vc.valeur:.0f}", " sur 100", "enfants de 10 ans savent lire"
-    etiq = lambda l: ((l["libelle"].split(" (")[0], f"{l['valeur'].valeur:.0f} %", l["valeur"].annee)
-                      if l["valeur"] is not None else None)
-    if a_la_une == "emploi" and chom is not None:
-        e_cite = ("Chômage", f"{chom.valeur:.1f} %".replace(".", ","), chom.annee)
+    def etiq(nom_e: str, l: dict, annees: str | None = None):
+        """Étiquette flottante dans la même unité que le grand chiffre (« X sur 100 … »)."""
+        v_ = l["valeur"]
+        if v_ is None:
+            return None
+        return (nom_e, f"{'moins de 1' if v_.valeur < .5 else round(v_.valeur)} sur 100 {unite_etiq}",
+                annees or str(v_.annee))
+    if a_la_une == "emploi":
+        unite_etiq = "adultes"
+        an_b = sorted(set(barre_pays.annees.values())) if barre_pays else []
+        an_txt = f"{an_b[0]}-{an_b[-1]}" if len(an_b) > 1 else (str(an_b[0]) if an_b else None)
+        e_cite = etiq("Chômage", l_cite, str(max(barre_pays.annees[D.A], barre_pays.annees[D.E])) if barre_pays else None)
+        e_cache = etiq("Sans protection" if barre_pays and barre_pays.mode == "informel" else "Non salariés",
+                       l_cache, an_txt)
+    elif a_la_une == "energie":
+        unite_etiq = "à la campagne"
+        e_cite, e_cache = etiq("Électricité", l_cite), etiq("Cuisine au gaz ou à l'électricité", l_cache)
     else:
-        e_cite = etiq(l_cite)
-    e_cache = etiq(l_cache)
-    if a_la_une == "emploi" and barre_pays is not None:
-        # Le badge porte un vrai taux (% des travailleurs), pas la part « sur 100 adultes »
-        if barre_pays.mode == "informel" and (inf_ := D._derniere(d, D.INF, pays)):
-            e_cache = ("Sans protection", f"{inf_[0]:.0f} % des travailleurs", inf_[1])
-        elif barre_pays.mode == "salaries" and (sal_ := D._derniere(d, D.SAL, pays)):
-            e_cache = ("Non salariés", f"{100 - sal_[0]:.0f} % des travailleurs", sal_[1])
+        unite_etiq = "enfants"
+        e_cite, e_cache = etiq("Vont à l'école primaire", l_cite), etiq("Savent lire à 10 ans", l_cache)
     annees_txt = ph.texte[ph.texte.rfind("(") + 1:-2] if ph.texte.endswith(").") else ""
     st.markdown(design.hero(nom(pays), ph.choc, ph.contexte, f"{SUJETS[a_la_une]['titre']}, {annees_txt}",
                             grand, unite, petit, e_cite, e_cache), unsafe_allow_html=True)
@@ -342,7 +339,7 @@ def graphique_sur_100() -> go.Figure | None:
         lignes.append((f"<b>{nom(pays)}</b>", barre_pays))
     moy = barre_brics(V)
     if moy:
-        lignes.append((f"BRICS ({moy[1]} pays)", moy[0]))
+        lignes.append((f"BRICS<br>({moy[1]} des {len(set(BRICS))} pays ont un chiffre)", moy[0]))
     if (b := D.sur_100_adultes(d, "HIC")) is not None:
         lignes.append(("Pays à revenu élevé", b))
     if not lignes:
@@ -370,38 +367,25 @@ def graphique_sur_100() -> go.Figure | None:
 
 
 def graphique_nuage() -> tuple[go.Figure, float, int]:
+    """Nuage des pays africains : chômage / travail sans protection ; seul le pays choisi est nommé."""
     t = nuage(V)
     r = D.correlation_rang(t["chomage"], t["informel"])
     taille = 8 + 32 * np.sqrt(t["population"].fillna(t["population"].median()) / t["population"].max())
-    vois = set(voisins(pays))
-    autres = t[~t["pays"].isin(vois | {pays})]
+    autres = t[t["pays"] != pays]
     fig = go.Figure(go.Scatter(
         x=autres["chomage"], y=autres["informel"], mode="markers", name="Autres pays africains",
         marker=dict(size=taille[autres.index], color=COULEURS["voisin"], opacity=.55, line=dict(color=T["fond"], width=1)),
         text=[nom(p) for p in autres["pays"]], customdata=autres["annee_informel"],
         hovertemplate="%{text} : chômage %{x:.0f} %, sans protection %{y:.0f} % (%{customdata})<extra></extra>"))
-    v = t[t["pays"].isin(vois)]
-    if not v.empty:
-        fig.add_trace(go.Scatter(
-            x=v["chomage"], y=v["informel"], mode="markers", name=libelle_voisins(pays),
-            marker=dict(size=taille[v.index], color=T["encre2"], opacity=.8, line=dict(color=T["fond"], width=1)),
-            text=[nom(p) for p in v["pays"]], textposition="middle right", textfont=dict(size=11, color=T["encre2"]),
-            hovertemplate="%{text} : chômage %{x:.0f} %, sans protection %{y:.0f} %<extra></extra>"))
-    for code, couleur, pos in (("ZAF", T["encre"], "top left"), ("NER", T["encre"], "bottom right")):
-        row = t[t["pays"] == code]
-        if not row.empty and code != pays:
-            fig.add_annotation(x=row["chomage"].iloc[0], y=row["informel"].iloc[0], text=nom(code),
-                               showarrow=True, arrowhead=0, ax=-30 if code == "ZAF" else 30, ay=-28 if code == "ZAF" else 22,
-                               font=dict(size=12, color=couleur), arrowcolor=T["encre2"])
     p = t[t["pays"] == pays]
     if not p.empty:
         fig.add_trace(go.Scatter(
             x=p["chomage"], y=p["informel"], mode="markers+text", name=nom(pays),
             marker=dict(size=taille[p.index], color=COULEURS["pays"], line=dict(color=T["fond"], width=2)),
-            text=[f"<b>{nom(pays)}</b>"], textposition="top right", textfont=dict(size=13, color=T["encre"]),
+            text=[f"<b>{nom(pays)}</b>"], textposition="middle right", textfont=dict(size=13, color=T["encre"]),
             hovertemplate=f"{nom(pays)} : chômage %{{x:.0f}} %, sans protection %{{y:.0f}} %<extra></extra>"))
     design.theme_graphique(fig, MODE, 380)
-    fig.update_layout(legend=dict(orientation="h", y=-0.2), margin=dict(l=6, r=12, t=10, b=8),
+    fig.update_layout(legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0), margin=dict(l=6, r=12, t=30, b=8),
                       xaxis=dict(title="Chômage", ticksuffix=" %",
                                  rangemode="tozero", showgrid=True, gridcolor=T["grille"]),
                       yaxis=dict(title="Sans protection", ticksuffix=" %",
@@ -411,7 +395,7 @@ def graphique_nuage() -> tuple[go.Figure, float, int]:
 
 def dernier_groupe(code: str, groupe: str) -> tuple[float, int] | None:
     """Dernière valeur disponible de la moyenne d'un groupe (BRICS simple, revenu élevé publié)."""
-    m = moyenne_temps(code, groupe, False, V).dropna(subset=["valeur"])
+    m = moyenne_temps(code, groupe, V).dropna(subset=["valeur"])
     if m.empty:
         return None
     return float(m["valeur"].iloc[-1]), int(m["annee"].iloc[-1])
@@ -431,17 +415,19 @@ def graphique_halteres(code_v: str, code_c: str, titre: str) -> go.Figure | None
     lignes = lignes[::-1]
     fig = go.Figure()
     noms = [f"<b>{n}</b>" if pr else n for n, pr, *_ in lignes]
-    for (n, pr, c, v, a), y in zip(lignes, noms):
+    couleur = {nom(pays): COULEURS["pays"], "BRICS (moyenne)": COULEURS["BRICS"],
+               "Pays à revenu élevé": COULEURS["REVENU_ELEVE"]}
+    couleurs = [couleur.get(l[0], COULEURS["pays"]) for l in lignes]
+    for (n, pr, c, v, a), y, col_ in zip(lignes, noms, couleurs):
         fig.add_trace(go.Scatter(x=[c, v], y=[y, y], mode="lines", showlegend=False, hoverinfo="skip",
-                                 line=dict(color=COULEURS["pays"] if pr else COULEURS["voisin"], width=4 if pr else 2)))
+                                 line=dict(color=col_, width=4 if pr else 3)))
     for idx, (nom_point, symbole) in enumerate((("Campagne", "circle-open"), ("Ville", "circle"))):
-        xs = [l[2 + (1 - idx)] if False else (l[2] if idx == 0 else l[3]) for l in lignes]
+        xs = [l[2] if idx == 0 else l[3] for l in lignes]
         fig.add_trace(go.Scatter(
             x=xs, y=noms, mode="markers+text", name=nom_point,
-            marker=dict(size=[15 if l[1] else 10 for l in lignes], symbol=symbole,
-                        color=[COULEURS["pays"] if l[1] else COULEURS["voisin"] for l in lignes],
-                        line=dict(width=2.5, color=[COULEURS["pays"] if l[1] else COULEURS["voisin"] for l in lignes])),
-            text=[f"{x:.0f}" if l[1] else "" for x, l in zip(xs, lignes)],
+            marker=dict(size=[15 if l[1] else 12 for l in lignes], symbol=symbole, color=couleurs,
+                        line=dict(width=2.5, color=couleurs)),
+            text=[f"{x:.0f}" if l[1] else "" for x, l in zip(xs, lignes)], showlegend=False,
             textposition="bottom center", textfont=dict(color=T["encre"], size=12),
             customdata=[l[4] for l in lignes],
             hovertemplate="%{y} – " + nom_point.lower() + " : %{x:.0f} % (%{customdata})<extra></extra>"))
@@ -455,12 +441,12 @@ def graphique_halteres(code_v: str, code_c: str, titre: str) -> go.Figure | None
     return fig
 
 
-def graphique_temps(code: str, ponderee: bool, scenario: str) -> tuple[go.Figure, str | None]:
+def graphique_temps(code: str, scenario: str) -> tuple[go.Figure, str | None]:
     """Petit graphique en lignes depuis 2000 : pays choisi, BRICS, pays à revenu élevé."""
     fig = go.Figure()
     for groupe, couleur, nom_g in (("REVENU_ELEVE", COULEURS["REVENU_ELEVE"], "Pays à revenu élevé"),
                                    ("BRICS", COULEURS["BRICS"], "BRICS (moyenne simple)")):
-        m = moyenne_temps(code, groupe, False, V)
+        m = moyenne_temps(code, groupe, V)
         if m.empty or m["valeur"].notna().sum() == 0:
             continue
         n_txt = [f"{int(n)} pays sur {int(t)}" if pd.notna(n) else "agrégat publié par la Banque mondiale"
@@ -486,10 +472,16 @@ def graphique_temps(code: str, ponderee: bool, scenario: str) -> tuple[go.Figure
         fig.add_trace(go.Scatter(x=x, y=y, mode="lines", showlegend=False, connectgaps=False,
                                  line=dict(color=COULEURS["pays"], width=3.5),
                                  hovertemplate=f"{nom(pays)} : %{{y:.0f}} % (%{{x}})<extra></extra>"))
-        fig.add_trace(go.Scatter(x=[s.index[-1]], y=[s.values[-1]], mode="markers+text", showlegend=False,
+        fig.add_trace(go.Scatter(x=[s.index[-1]], y=[s.values[-1]], mode="markers", showlegend=False,
                                  marker=dict(size=10, color=COULEURS["pays"], line=dict(color=T["fond"], width=2)),
-                                 text=[f"{s.values[-1]:.0f} %"], textposition="top left",
-                                 textfont=dict(color=T["encre"], size=12), hoverinfo="skip"))
+                                 hoverinfo="skip"))
+        # Étiquette sous le point, sur fond plein : elle ne chevauche plus les courbes
+        a_proj = proj is not None and code in PROJETABLES and not proj[
+            (proj["pays"] == pays) & (proj["indicateur"] == code)].empty
+        fig.add_annotation(x=s.index[-1], y=s.values[-1], text=f"<b>{s.values[-1]:.0f} %</b>", showarrow=False,
+                           yshift=-17 if a_proj else 0, xshift=0 if a_proj else 9,
+                           xanchor="center" if a_proj else "left", font=dict(color=T["encre"], size=12),
+                           bgcolor=T["fond"], borderpad=2)
         if proj is not None and code in PROJETABLES:
             p = proj[(proj["pays"] == pays) & (proj["indicateur"] == code)].sort_values("annee")
             if not p.empty:
@@ -518,59 +510,66 @@ def graphique_temps(code: str, ponderee: bool, scenario: str) -> tuple[go.Figure
 # ---------------------------------------------------------------------------
 # 02 Comprendre : le contenu de chaque sujet
 # ---------------------------------------------------------------------------
+RANGS = {"emploi": [("chômage", "SL.UEM.TOTL.ZS", "bas"), ("travail sans protection", "EMP_NIFL_SEX_RT_A", "haut")],
+         "energie": [("électricité à la campagne", "EG.ELC.ACCS.RU.ZS", "haut"),
+                     ("cuisine au gaz ou à l'électricité à la campagne", "EG.CFT.ACCS.RU.ZS", "haut")],
+         "education": [("enfants à l'école primaire", "AFD.SCOLARISES", "haut"),
+                       ("fin du collège (chiffres des écoles)", "SE.SEC.CMPT.LO.ZS", "haut")]}
+
+
+def ligne_rangs(cle_: str) -> None:
+    texte = D.phrase_rangs([(lib, D.rang_africain(d, code, pays, sens)) for lib, code, sens in RANGS[cle_]])
+    if texte:
+        st.markdown(f'<p class="rangs">{html.escape(texte)}</p>', unsafe_allow_html=True)
+
+
 st.markdown('<div id="detail"></div>', unsafe_allow_html=True)
 with st.container(key="sec_alt_comprendre"):
     st.markdown(design.titre_section("02", "Comprendre", "Ce que les chiffres", "racontent vraiment."),
                 unsafe_allow_html=True)
-    st.markdown('<p class="guide">Touchez un sujet pour changer les explications et les graphiques. '
-                "Les courbes d'évolution depuis 2000 (comparées aux BRICS et aux pays à revenu élevé) "
-                "sont juste après, dans la partie 03.</p>",
+    st.markdown('<p class="guide">Touchez un sujet. Les courbes depuis 2000 sont en partie 03.</p>',
                 unsafe_allow_html=True)
     cle = st.segmented_control("Sujet", list(SUJETS), key="sujet", label_visibility="collapsed",
                                format_func=lambda k: f"{SUJETS[k]['icone']} {SUJETS[k]['titre']}",
                                width="stretch") or "emploi"
     sujet = SUJETS[cle]
     st.markdown(f"### {sujet['accroche']}")
+    if phrases[cle]:
+        st.markdown(f'<p class="lien-phrase">{html.escape(phrases[cle].texte)}</p>', unsafe_allow_html=True)
+    ligne_rangs(cle)
+    details = []   # notes en petits caractères, réunies dans « Détails et sources »
 
     if cle == "emploi":
-        if phrases["emploi"]:
-            st.markdown(f'<p class="lien-phrase">{html.escape(phrases["emploi"].texte)}</p>', unsafe_allow_html=True)
         fig = graphique_sur_100()
         if fig:
             st.markdown('<h4 class="petit-titre">Sur 100 adultes de 15 ans et plus</h4>', unsafe_allow_html=True)
             st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG_GRAPHE, key="sur100")
-            exemples = []
-            for code_b in [pays]:
-                b_ = D.sur_100_adultes(d, code_b)
-                u_ = derniere_valeur(d, "SL.UEM.TOTL.ZS", code_b)
-                if b_ and u_:
-                    exemples.append(f"{nom(code_b)} : {fr(u_.valeur)} % de chômage = {b_.chomage:.0f} adultes sur 100")
+            u_ = derniere_valeur(d, "SL.UEM.TOTL.ZS", pays)
+            exemple = (f" {nom(pays)} : {fr(u_.valeur)} % de chômage = {barre_pays.chomage:.0f} adultes sur 100."
+                       if barre_pays and u_ else "")
             st.markdown('<p class="lien-phrase">Pourquoi deux chiffres différents ? Le taux de chômage publié se '
-                        "calcule sur les personnes qui veulent travailler (elles travaillent ou cherchent) ; "
-                        "la barre compte tous les adultes, y compris ceux qui ne cherchent pas de travail. "
-                        + (" ; ".join(exemples) + "." if exemples else "") + "</p>", unsafe_allow_html=True)
-            notes = ["Chaque personne est comptée une fois, selon son emploi principal."]
+                        "calcule sur les personnes qui veulent travailler ; la barre compte tous les adultes."
+                        f"{exemple}</p>", unsafe_allow_html=True)
+            details.append("Barre « Sur 100 adultes » : chaque personne est comptée une fois, selon son emploi principal.")
             if barre_pays and barre_pays.mode == "salaries":
-                notes.append(f"Pour {nom(pays)}, l'emploi sans protection n'a pas été mesuré depuis plus de "
-                             f"{D.AGE_MAX_INFORMEL} ans : on montre les non-salariés à la place.")
+                details.append(f"Pour {nom(pays)}, l'emploi sans protection n'a pas été mesuré depuis plus de "
+                               f"{D.AGE_MAX_INFORMEL} ans : on montre les non-salariés à la place.")
             if any(n.endswith("*") for n in fig.data[0].y):
-                notes.append("* Pas de mesure récente du travail sans protection : bleu = non-salariés, vert = salariés.")
+                details.append("* Pas de mesure récente du travail sans protection : bleu = non-salariés, vert = salariés.")
             if barre_pays and barre_pays.alerte:
-                notes.append(f"Attention : pour {nom(pays)}, chômage et emploi ne sont pas tout à fait cohérents "
-                             f"(écart de {barre_pays.ecart_coherence:.1f} point).")
+                details.append(f"Attention : pour {nom(pays)}, chômage et emploi ne sont pas tout à fait cohérents "
+                               f"(écart de {fr(barre_pays.ecart_coherence)} point).")
             if barre_pays:
                 an = ", ".join(f"{INDICATEURS[c]['libelle'].lower()} {a}" for c, a in barre_pays.annees.items())
-                notes.append(f"Années utilisées pour {nom(pays)} : {an}. Valeurs estimées par l'OIT et la "
-                             "Banque mondiale ; l'emploi sans protection est mesuré par enquête.")
-            st.caption(" ".join(notes))
-        st.markdown('<h4 class="petit-titre">D\'un pays africain à l\'autre : chômage et travail sans protection</h4>',
-                    unsafe_allow_html=True)
+                details.append(f"Années utilisées pour {nom(pays)} : {an}. Valeurs estimées par l'OIT et la "
+                               "Banque mondiale ; l'emploi sans protection est mesuré par enquête.")
         fig_n, r, n = graphique_nuage()
         st.markdown(f'<p class="lien-phrase">{html.escape(D.phrase_lien(r, n))}</p>', unsafe_allow_html=True)
-        st.plotly_chart(fig_n, width="stretch", theme=None, config=CONFIG_GRAPHE, key="nuage")
-        st.caption("Une bulle par pays (taille = population). Chômage : en % de ceux qui travaillent ou cherchent. "
-                   "Sans protection : en % des travailleurs, mesuré par enquête, "
-                   f"{D.AGE_MAX_INFORMEL} ans au plus. Un lien n'est pas une cause.")
+        with st.expander("Voir les pays africains : chômage et travail sans protection", icon=":material/scatter_plot:"):
+            st.plotly_chart(fig_n, width="stretch", theme=None, config=CONFIG_GRAPHE, key="nuage")
+        details.append("Nuage de points : une bulle par pays (taille = population). Chômage : en % de ceux qui "
+                       "travaillent ou cherchent. Sans protection : en % des travailleurs, mesuré par enquête, "
+                       f"{D.AGE_MAX_INFORMEL} ans au plus. Un lien n'est pas une cause.")
         points = ["Il n'existe presque pas d'allocation chômage : peu de gens peuvent se permettre de ne pas travailler.",
                   "Une heure de travail payé dans la semaine suffit pour ne pas être compté comme chômeur "
                   "(définition de l'Organisation internationale du Travail).",
@@ -582,20 +581,19 @@ with st.container(key="sec_alt_comprendre"):
         st.markdown(design.encadre("Pourquoi le chômage est bas ?", points), unsafe_allow_html=True)
 
     elif cle == "energie":
-        if phrases["energie"]:
-            st.markdown(f'<p class="lien-phrase">{html.escape(phrases["energie"].texte)}</p>', unsafe_allow_html=True)
         for code_v, code_c, titre, k in (("EG.ELC.ACCS.UR.ZS", "EG.ELC.ACCS.RU.ZS", "Ont l'électricité", "h1"),
                                          ("EG.CFT.ACCS.UR.ZS", "EG.CFT.ACCS.RU.ZS",
                                           "Cuisinent au gaz ou à l'électricité", "h2")):
             fig = graphique_halteres(code_v, code_c, titre)
             if fig:
                 st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG_GRAPHE, key=k)
-        st.caption("Point plein : en ville ; rond vide : à la campagne. Plus le trait est long, plus l'écart "
-                   "est grand. Valeurs estimées par la Banque mondiale à partir d'enquêtes.")
+        st.caption("Point plein : en ville ; rond vide : à la campagne. Plus le trait est long, plus l'écart est grand.")
+        details.append("Ville et campagne : valeurs estimées par la Banque mondiale à partir d'enquêtes. BRICS : "
+                       "moyenne simple ; pays à revenu élevé : moyenne publiée par la Banque mondiale.")
         tuiles = []
         for code, quoi, court in (("EG.ELC.ACCS.ZS", "l'électricité", "Sans électricité"),
                                   ("EG.CFT.ACCS.ZS", "une cuisine au gaz ou à l'électricité",
-                                   "Cuisinent avec des combustibles polluants")):
+                                   "Sans cuisine au gaz ou à l'électricité")):
             p = D.personnes_privees(d, code, pays)
             if p:
                 tuiles.append((court, p, D.phrase_prives(p, quoi)))
@@ -604,25 +602,25 @@ with st.container(key="sec_alt_comprendre"):
                         unsafe_allow_html=True)
             st.markdown('<div class="tuiles">' + "".join(design.tuile(
                 court, f'{D._millions(p["millions_debut"])}<span class="fl">→</span>{D._millions(p["millions_fin"])} M',
-                f"millions de personnes, {p['annee_debut']} puis {p['annee_fin']}. {html.escape(ph_)}")
-                for court, p, ph_ in tuiles) + "</div>", unsafe_allow_html=True)
-            st.caption("Calcul AfriData : population × part sans accès (estimations de la Banque mondiale).")
+                html.escape(ph_)) for court, p, ph_ in tuiles) + "</div>", unsafe_allow_html=True)
+            details.append("Personnes privées : calcul AfriData, population × part sans accès (estimations de la "
+                           "Banque mondiale).")
         st.markdown('<p class="sante">Santé : la fumée des combustibles polluants de cuisine (bois, charbon, pétrole lampant) cause environ '
                     "2,9 millions de décès par an dans le monde, dont plus de 300 000 enfants de moins de 5 ans "
                     "(Organisation mondiale de la santé, estimation 2021).</p>", unsafe_allow_html=True)
 
     else:
         ent = D.entonnoir(d, pays)
-        if phrases["education"]:
-            st.markdown(f'<p class="lien-phrase">{html.escape(phrases["education"].texte)}</p>', unsafe_allow_html=True)
         if ent:
             st.markdown('<h4 class="petit-titre">L\'entonnoir : une génération plus ancienne</h4>',
                         unsafe_allow_html=True)
             st.markdown(design.entonnoir_html(ent["niveaux"], ent["annee"]), unsafe_allow_html=True)
             st.markdown(f'<p class="lien-phrase">{html.escape(D.phrase_entonnoir(d, pays))}</p>',
                         unsafe_allow_html=True)
-            st.caption("Les âges d'entrée et la durée de chaque niveau varient selon les pays : les années sont "
-                       "un ordre de grandeur (cas courant : entrée à 6 ans, 6 ans de primaire, 4 de collège, 3 de lycée).")
+            details.append("Entonnoir : les âges d'entrée et la durée de chaque niveau varient selon les pays ; les "
+                           "années sont un ordre de grandeur (cas courant : entrée à 6 ans, 6 ans de primaire, 4 de "
+                           "collège, 3 de lycée). Taux d'achèvement selon la définition de l'Unesco (jeunes ayant 3 à "
+                           "5 ans de plus que l'âge de la dernière classe).")
         else:
             st.info("Pas d'enquête auprès des ménages après 2012 pour ce pays : l'entonnoir n'est pas affiché, "
                     "pour ne pas présenter une situation trop ancienne comme actuelle.")
@@ -635,22 +633,27 @@ with st.container(key="sec_alt_comprendre"):
                                        f"{c['annee']}. Compte les élèves en retard"
                                        + (f" (chiffre brut : {c['brut']:.0f}, plafonné à 100)." if c["depasse_100"] else "."),
                                        "legere"))
-        t_.append(design.tuile("Fin du lycée (chiffres des écoles)", "–", "Non publié.", "legere"))
         if lire:
             t_.append(design.tuile("Savent lire à 10 ans", f"{lire['valeur']:.0f}<small> sur 100</small>",
-                                   f"Mesuré en {lire['annee']}. Lire et comprendre un court texte dans la langue "
-                                   "d'enseignement (évaluations de type PASEC) ; les enfants non scolarisés sont "
-                                   "comptés comme ne sachant pas lire."))
+                                   f"Mesuré en {lire['annee']}. Lire et comprendre un court texte."))
+            details.append("Savent lire à 10 ans : lire et comprendre un court texte dans la langue d'enseignement "
+                           "(évaluations de type PASEC) ; les enfants non scolarisés sont comptés comme ne sachant pas lire.")
         st.markdown('<h4 class="petit-titre">À côté : les chiffres des écoles, plus récents</h4>'
                     '<div class="tuiles">' + "".join(t_) + "</div>", unsafe_allow_html=True)
-        st.caption("L'enquête dit combien de jeunes ont réellement fini ; les chiffres des écoles montrent la "
-                   "tendance récente. Les deux ne se soustraient pas : ils ne mesurent pas la même chose.")
+        details.append("Fin du lycée : chiffre des écoles non publié. L'enquête dit combien de jeunes ont réellement "
+                       "fini ; les chiffres des écoles montrent la tendance récente. Les deux ne se soustraient pas.")
+
+    with st.expander("Détails et sources", icon=":material/info:"):
+        for n_ in details:
+            st.markdown(f"- {n_}")
 
     phrase = phrases[cle]
     if phrase:
         sources = {"emploi": "Banque mondiale et Organisation internationale du Travail",
                    "energie": "Banque mondiale", "education": "Banque mondiale et Unesco"}[cle]
-        texte_cite = phrase.texte if len(phrase.texte) < 200 else phrase.choc
+        # Toujours avec le nom du pays, même quand on prend la version courte
+        texte_cite = (phrase.texte if len(phrase.texte) < 200
+                      else f"{nom(pays)} : {phrase.choc[:1].lower()}{phrase.choc[1:]}")
         with st.container(key=f"citer_{cle}"):
             st.markdown('<p class="titre-citer">Phrase à citer</p>', unsafe_allow_html=True)
             st.code(f"{texte_cite}\nSources : {sources}, via AfriData.", language=None, wrap_lines=True)
@@ -664,7 +667,6 @@ st.markdown('<div id="evolution"></div>', unsafe_allow_html=True)
 with st.container(key="sec_plain_comparer"):
     st.markdown(design.titre_section("03", "Comparer", f"{nom(pays)} et les autres,",
                                      "depuis 2000."), unsafe_allow_html=True)
-    ponderee = False
     codes_temps = sujet["temps"]
     if set(codes_temps) & AVEC_CRISE:
         scenario = st.segmented_control(
@@ -674,8 +676,10 @@ with st.container(key="sec_plain_comparer"):
             help="Montre ce qui se passerait si une crise comme celles du passé arrivait l'an prochain.") or "sans"
     else:
         scenario = "sans"
+    ligne_rangs(cle)
     st.markdown(design.legende([(COULEURS["pays"], nom(pays), "plein"),
-                                (COULEURS["BRICS"], "BRICS", "plein"),
+                                (COULEURS["BRICS"], "BRICS (grands pays émergents : Brésil, Russie, Inde, Chine…)",
+                                 "plein"),
                                 (COULEURS["REVENU_ELEVE"], "Pays à revenu élevé", "plein")]), unsafe_allow_html=True)
     if scenario == "avec":
         st.markdown('<div class="avis-crise"><b>Scénario « si une crise arrive »</b> : on suppose une crise '
@@ -687,7 +691,7 @@ with st.container(key="sec_plain_comparer"):
     for col, code in zip(colonnes, codes_temps):
         with col:
             st.markdown(f'<h4 class="petit-titre">{NOMS_COURTS[code]}</h4>', unsafe_allow_html=True)
-            fig, note = graphique_temps(code, ponderee, scenario)
+            fig, note = graphique_temps(code, scenario)
             st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG_GRAPHE, key=f"t_{code}")
             var = D.variation_sans_rupture(d, code, pays)
             if var:
@@ -698,17 +702,21 @@ with st.container(key="sec_plain_comparer"):
                               " Pas de projection pour cette série."))
             if note:
                 ruptures.append(note)
-    for n_ in ruptures:
-        st.markdown(f'<p class="rupture">{n_}</p>', unsafe_allow_html=True)
-    st.markdown('<p class="avertissement"><b>À savoir sur les moyennes.</b> BRICS : composition de 2024 '
-                "(10 membres) appliquée à toutes les années, même avant leur adhésion. Pays à revenu élevé : "
-                "moyenne publiée par la Banque mondiale, pondérée par la population ; la moyenne des "
-                "BRICS est une moyenne simple (chaque pays compte autant).</p>", unsafe_allow_html=True)
-    st.markdown('<p class="avertissement">Trait épais : le pays choisi. Tirets et zone claire : <b>projection, pas '
-                "une certitude</b> (8 chances sur 10 d'être dans la zone). Une année est masquée quand moins de 70 % "
-                "des pays d'un groupe ont un chiffre ; touchez une courbe pour voir combien de pays sont comptés. "
-                "Les chiffres des écoles peuvent dépasser 100 % (élèves en retard comptés).</p>",
-                unsafe_allow_html=True)
+    st.markdown('<p class="avertissement">Trait épais : le pays choisi. Tirets : <b>projection, pas une '
+                "certitude</b>.</p>", unsafe_allow_html=True)
+    with st.expander("Détails et sources", icon=":material/info:"):
+        for n_ in ruptures:
+            st.markdown(f"- {n_}")
+        st.markdown(
+            "- BRICS : composition de 2024 (10 membres) appliquée à toutes les années, même avant leur adhésion ; "
+            "moyenne simple (chaque pays compte autant).\n"
+            "- Pays à revenu élevé : moyenne publiée par la Banque mondiale, pondérée par la population.\n"
+            "- Zone claire autour des tirets : 8 chances sur 10 que la réalité soit dedans.\n"
+            f"- Une année est masquée quand moins de {D.COUVERTURE_MIN * 100:.0f} % des pays d'un groupe ont un "
+            "chiffre ; touchez une courbe pour voir combien de pays sont comptés.\n"
+            "- Les chiffres des écoles peuvent dépasser 100 % (élèves en retard comptés).\n"
+            f"- Rang africain : dernière valeur de moins de {D.AGE_MAX_RANG} ans de chaque pays africain ; seuls les "
+            "pays qui ont un chiffre sont classés.")
 
     with st.expander("Citer ou télécharger ces chiffres", icon=":material/download:"):
         codes_export = {"emploi": ["SL.TLF.CACT.ZS", "SL.EMP.TOTL.SP.ZS", "SL.UEM.TOTL.ZS", "EMP_NIFL_SEX_RT_A",
@@ -739,7 +747,6 @@ if st.session_state.pop("_defiler", False):
 # 04 Questions du public  /  05 Méthode
 # ---------------------------------------------------------------------------
 FAQ = [
-    ("Pourquoi le chômage est-il si bas ?", "Sans allocation chômage, presque personne ne peut se permettre de ne pas travailler. Et une heure de travail dans la semaine suffit pour ne plus être compté comme chômeur."),
     ("Emploi informel, ça veut dire illégal ?", "Non : c'est un travail sans cotisation retraite, sans congés payés ni assurance maladie. La plupart des commerçants, agriculteurs et artisans sont dans ce cas."),
     ("Informel veut dire pauvre ?", "Pas forcément : on peut bien gagner sa vie dans l'informel. Mais on n'est pas protégé en cas de maladie, d'accident ou de vieillesse."),
     ("Pourquoi certains chiffres dépassent 100 % ?", "Les élèves en retard ou redoublants sont comptés en plus des enfants qui ont l'âge normal. Ce n'est donc pas un vrai pourcentage d'enfants."),

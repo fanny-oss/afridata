@@ -364,21 +364,23 @@ def phrase_energie(donnees: pd.DataFrame, pays: str) -> Phrase | None:
         return None
     elec_r, cft_r = v[0][0], v[1][0]
     nom = PAYS_AFRICAINS.get(pays, pays)
-    poll_r = 100 - cft_r
-    ecart = poll_r - (100 - elec_r)          # part qui a l'électricité mais cuisine encore avec des polluants (au moins)
+    # Même sens partout : deux parts d'accès (électricité, cuisine au gaz ou à l'électricité)
+    ecart = elec_r - cft_r          # au moins cette part a l'électricité mais cuisine encore avec des polluants
     lien = "mais" if ecart >= SEUIL_CONTRADICTION else "et"
-    texte = (f"{nom} : à la campagne, {elec_r:.0f} % des habitants ont l'électricité, {lien} {poll_r:.0f} % "
-             f"cuisinent encore avec {POLLUANTS}")
+    seulement = "seulement " if lien == "mais" else ""
+    texte = (f"{nom} : à la campagne, {elec_r:.0f} % des habitants ont l'électricité, {lien} {seulement}"
+             f"{cft_r:.0f} % cuisinent au gaz ou à l'électricité, les autres avec {POLLUANTS}")
     annees = [v[0][1], v[1][1]]
     if v[2] and v[3]:
-        texte += f" ; en ville, {v[2][0]:.0f} % ont l'électricité et {100 - v[3][0]:.0f} % cuisinent ainsi"
+        texte += f" ; en ville, {v[2][0]:.0f} % et {v[3][0]:.0f} %"
         annees += [v[2][1], v[3][1]]
     texte += f" ({_annees(*annees)})."
     elec = _derniere(donnees, "EG.ELC.ACCS.ZS", pays)
     contexte = (f"Le chiffre qu'on cite souvent : {elec[0]:.0f} % des habitants ont l'électricité ; "
                 f"à la campagne, {elec_r:.0f} %." if elec else f"À la campagne, {elec_r:.0f} % ont l'électricité.")
-    return Phrase(texte, f"À la campagne, {poll_r:.0f} % des habitants cuisinent encore avec {POLLUANTS}.",
-                  contexte, ecart)
+    choc = (f"À la campagne, {seulement}{_n(cft_r)} habitants sur 100 cuisinent au gaz ou à l'électricité "
+            f"({v[1][1]}).")
+    return Phrase(texte, choc[:1].upper() + choc[1:], contexte, ecart)
 
 
 def phrase_ecole(donnees: pd.DataFrame, pays: str) -> Phrase | None:
@@ -457,3 +459,42 @@ def sensibilite_lien(donnees: pd.DataFrame, ages=(5, 8, 12)) -> list[tuple[int, 
         t = nuage_chomage_informel(donnees, age_max=age)
         sortie.append((age, correlation_rang(t["chomage"], t["informel"]), len(t)))
     return sortie
+
+
+# ---------------------------------------------------------------------------
+# Rang africain (en texte seulement, jamais dans les graphiques)
+# ---------------------------------------------------------------------------
+AGE_MAX_RANG = 5      # chiffre de moins de 5 ans
+
+
+def rang_africain(donnees: pd.DataFrame, code: str, pays: str, sens: str,
+                  annee_ref: int | None = None, age_max: int = AGE_MAX_RANG) -> dict | None:
+    """Rang du pays parmi les pays africains qui ont un chiffre de moins de `age_max` ans.
+
+    sens = "bas" : 1er = la valeur la plus basse ; sens = "haut" : 1er = la plus élevée.
+    Les ex aequo partagent le même rang. None si le pays n'a pas de chiffre récent.
+    """
+    annee_ref = annee_ref or _annee_courante()
+    sel = donnees[(donnees["indicateur"] == code) & donnees["pays"].isin(PAYS_AFRICAINS)].dropna(subset=["valeur"])
+    dernieres = sel.sort_values("annee").groupby("pays").tail(1)
+    dernieres = dernieres[annee_ref - dernieres["annee"] < age_max]
+    ligne = dernieres[dernieres["pays"] == pays]
+    if ligne.empty:
+        return None
+    v = float(ligne["valeur"].iloc[0])
+    mieux = (dernieres["valeur"] < v) if sens == "bas" else (dernieres["valeur"] > v)
+    return {"rang": int(mieux.sum()) + 1, "n": int(len(dernieres)), "valeur": v,
+            "annee": int(ligne["annee"].iloc[0]), "sens": sens}
+
+
+def ordinal(n: int) -> str:
+    return "1er" if n == 1 else f"{n}e"
+
+
+def phrase_rangs(elements: list[tuple[str, dict | None]]) -> str | None:
+    """« Parmi les pays africains (chiffres de moins de 5 ans) : chômage : 7e plus bas sur 53 ; … »."""
+    morceaux = [f"{libelle} : {ordinal(r['rang'])} plus {'bas' if r['sens'] == 'bas' else 'élevé'} sur {r['n']}"
+                for libelle, r in elements if r]
+    if not morceaux:
+        return None
+    return f"Parmi les pays africains (chiffres de moins de {AGE_MAX_RANG} ans) : " + " ; ".join(morceaux) + "."

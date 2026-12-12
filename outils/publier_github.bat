@@ -7,8 +7,6 @@ if errorlevel 1 (
   echo GIT_ABSENT >> %LOG%
   exit /b 1
 )
-if not exist .github\workflows mkdir .github\workflows
-copy /y docs\workflows-a-copier\*.yml .github\workflows\ >> %LOG% 2>&1
 if not exist .git git init -b main >> %LOG% 2>&1
 git config user.name >nul 2>&1 || git config user.name "Habib FANNY"
 git config user.email >nul 2>&1 || git config user.email "fanny-oss@users.noreply.github.com"
@@ -16,6 +14,7 @@ git remote remove origin >nul 2>&1
 git remote add origin https://github.com/fanny-oss/afridata.git >> %LOG% 2>&1
 git branch -M main >> %LOG% 2>&1
 echo === ADD === >> %LOG%
+git rm -r -q --cached --ignore-unmatch docs/workflows-a-copier >> %LOG% 2>&1
 git add -A >> %LOG% 2>&1
 echo === COMMIT === >> %LOG%
 git commit -q -m "Mise a jour AfriData %date% %time:~0,5%" >> %LOG% 2>&1

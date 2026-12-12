@@ -60,13 +60,14 @@ JETONS = {
 # Couleurs des données : une couleur fixe par rôle, jamais par rang. Jeux validés avec
 # scripts/validate_palette.js du skill dataviz (barres adjacentes ET toutes paires ; les
 # écarts daltoniens de 6 à 8 sont permis car le nom est écrit à côté de chaque barre) :
-#   clair  #1f8a70, #d5653d, #5b6fd6, #a94fa0 sur #f7f6f0 : ALL CHECKS PASS
-#   sombre #0aac8a, #e76624, #6b8af0, #d46bc0 sur #0f1d1a : ALL CHECKS PASS
+# Les comparaisons ne montrent que trois rôles : pays choisi, BRICS, pays à revenu élevé.
+#   clair  #1f8a70, #5b6fd6, #a94fa0 sur #f7f6f0 : ALL CHECKS PASS (toutes paires)
+#   sombre #0aac8a, #6b8af0, #d46bc0 sur #0f1d1a : ALL CHECKS PASS (toutes paires)
 SERIES = {
-    "clair": {"pays": "#1f8a70", "AFRIQUE": "#d5653d", "BRICS": "#5b6fd6",
+    "clair": {"pays": "#1f8a70", "BRICS": "#5b6fd6",
               "REVENU_ELEVE": "#a94fa0", "voisin": "#AEB4AA", "cite": "#7d877f",
               "informel": "#5b6fd6"},
-    "sombre": {"pays": "#0aac8a", "AFRIQUE": "#e76624", "BRICS": "#6b8af0",
+    "sombre": {"pays": "#0aac8a", "BRICS": "#6b8af0",
                "REVENU_ELEVE": "#d46bc0", "voisin": "#5a6b64", "cite": "#9aa69d",
                "informel": "#6b8af0"},
 }
@@ -267,6 +268,8 @@ div[class*="st-key-citer_"] button[aria-label="Copy to clipboard"]::after {{ con
 .legende i.fin {{ height: 2px; }}
 .lien-phrase {{ font-size: 1.02rem; line-height: 1.5; margin: .2rem 0 .4rem; }}
 .sante {{ font-size: .92rem; color: var(--encre); background: var(--crise-fond); border-radius: 10px; padding: .6rem .8rem; margin: .4rem 0 .8rem; }}
+.rangs {{ font-size: .95rem; color: var(--encre); background: var(--carte); border: 1px solid var(--bord);
+          border-radius: 10px; padding: .5rem .75rem; margin: .1rem 0 .8rem; }}
 .rupture {{ font-size: .86rem; color: var(--encre2); }}
 h4.petit-titre {{ font-family: var(--titre) !important; font-weight: 600 !important; font-size: 1rem !important; margin: .4rem 0 0 !important;
      letter-spacing: -.01em; color: var(--encre); padding: 0 !important; }}
@@ -293,7 +296,9 @@ h4.petit-titre {{ font-family: var(--titre) !important; font-weight: 600 !import
   .block-container {{ padding-left: 1.1rem; padding-right: 1.1rem; }}
   div[class*="st-key-paire_"] {{ padding: 1rem .85rem .85rem; }}
   .val {{ font-size: 2.1rem; }}
-  .visuel {{ min-height: 290px; }}
+  .visuel {{ min-height: 300px; }}
+  .main-note {{ top: -18px; font-size: .95rem; }}
+  .flottante.f1 {{ top: 12%; }}
   .cercle {{ width: min(230px, 62vw); }}
   .cercle .grand {{ font-size: 3.6rem; }}
   .bandeau {{ justify-content: flex-start; }}
@@ -423,7 +428,7 @@ def entonnoir_html(niveaux: list[tuple[str, float]], annee: int) -> str:
     lignes = "".join(
         f'<div class="ent-ligne"><div class="ent-barre" style="width:{max(v, 3):.1f}%"><b>{v:.0f}</b></div>'
         f'<span>ont fini {html.escape(nom)}</span></div>' for nom, v in niveaux)
-    return (f'<div class="entonnoir" role="img" aria-label="Sur 100 jeunes : '
+    return ('<div class="entonnoir" role="img" aria-label="Sur 100 jeunes : '
             + ", ".join(f"{v:.0f} ont fini {n}" for n, v in niveaux) + f' (enquête {annee})">'
             f'<div class="ent-tete">Sur 100 jeunes</div>{lignes}'
             f'<div class="ent-bandeau">Mesuré en {annee} par une enquête auprès des ménages, '

@@ -9,3 +9,4 @@ data/dev/
 .pytest_cache/
 .DS_Store
 data/cache/journal*.txt
+docs/workflows-a-copier/

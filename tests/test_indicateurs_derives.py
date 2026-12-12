@@ -146,9 +146,11 @@ def test_cote_d_ivoire_sur_100_adultes(vraies):
 def test_cote_d_ivoire_energie_et_ecole(vraies):
     ph = D.phrase_energie(vraies, "CIV")
     # Population identique : la campagne avec la campagne, puis la ville avec la ville
-    assert ("à la campagne, 48 % des habitants ont l'électricité, mais 89 % cuisinent encore avec des "
-            "combustibles polluants") in ph.texte
-    assert "en ville, 94 % ont l'électricité et 21 % cuisinent ainsi" in ph.texte
+    # Même sens partout (deux parts d'accès), population identique : la campagne avec la campagne
+    assert ("à la campagne, 48 % des habitants ont l'électricité, mais seulement 11 % cuisinent au gaz ou à "
+            "l'électricité") in ph.texte
+    assert "en ville, 94 % et 79 %" in ph.texte
+    assert ph.choc == "À la campagne, seulement 11 habitants sur 100 cuisinent au gaz ou à l'électricité (2024)."
     ecole = D.phrase_ecole(vraies, "CIV")
     assert ecole.texte.startswith("Côte d'Ivoire : 87 enfants sur 100 vont à l'école primaire, mais 20 sur 100 "
                                   "savent lire à 10 ans (données 2019 et 2024)")
@@ -170,3 +172,23 @@ def test_lien_chomage_informel_sur_les_vraies_donnees(vraies):
 def test_generation_enquetee_selon_la_definition_unesco():
     g = D.generation_enquetee(2016)        # âge de fin + 3 à 5 ans
     assert g["fin"] == (2011, 2013) and g["entree"] == (1999, 2008)
+
+
+def test_rang_africain_sens_ex_aequo_et_age():
+    lignes = [("X", p, 2024, v, "wb") for p, v in zip(["CIV", "GHA", "SEN", "MLI"], [5, 2, 5, 9])]
+    lignes += [("X", "NER", 2015, 1, "wb")]                 # trop ancien : exclu
+    d = _d(lignes)
+    bas = D.rang_africain(d, "X", "CIV", "bas", annee_ref=2026)
+    assert (bas["rang"], bas["n"]) == (2, 4)                # ex aequo avec SEN, après GHA
+    assert D.rang_africain(d, "X", "CIV", "haut", annee_ref=2026)["rang"] == 2   # après MLI
+    assert D.rang_africain(d, "X", "NER", "bas", annee_ref=2026) is None
+    texte = D.phrase_rangs([("chômage", bas), ("autre", None)])
+    assert texte == "Parmi les pays africains (chiffres de moins de 5 ans) : chômage : 2e plus bas sur 4."
+    assert D.ordinal(1) == "1er"
+
+
+def test_rang_africain_cote_d_ivoire(vraies):
+    r = D.rang_africain(vraies, "SL.UEM.TOTL.ZS", "CIV", "bas", annee_ref=2026)
+    assert r["n"] >= 50 and 1 <= r["rang"] <= 15
+    inf = D.rang_africain(vraies, "EMP_NIFL_SEX_RT_A", "CIV", "haut", annee_ref=2026)
+    assert inf is not None and inf["rang"] <= inf["n"]
