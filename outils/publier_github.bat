@@ -18,7 +18,7 @@ git branch -M main >> %LOG% 2>&1
 echo === ADD === >> %LOG%
 git add -A >> %LOG% 2>&1
 echo === COMMIT === >> %LOG%
-git commit -q -m "Premiere version d'AfriData" >> %LOG% 2>&1
+git commit -q -m "Mise a jour AfriData %date% %time:~0,5%" >> %LOG% 2>&1
 git log --oneline -3 >> %LOG% 2>&1
 git ls-files >> %LOG% 2>&1
 echo === PUSH === >> %LOG%

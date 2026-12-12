@@ -1,7 +1,7 @@
 """AfriData – application Streamlit (contenu v2, docs/specification-contenu.md).
 
 Pour un pays africain : ce qu'on cite souvent, ce que ça cache, et comment le pays se compare
-dans le temps à la moyenne africaine, aux BRICS et aux pays à revenu élevé.
+dans le temps aux BRICS et aux pays à revenu élevé.
 Lancement : streamlit run app.py
 Calculs : src/indicateurs_derives.py ; mise en forme : src/design.py.
 """
@@ -97,6 +97,11 @@ def moyenne_temps(code: str, groupe: str, ponderee: bool, version_fichier: float
 @st.cache_data
 def barre_afrique(version_fichier: float = 0.0):
     return D.sur_100_moyenne(donnees(version_fichier), list(PAYS_AFRICAINS))
+
+
+@st.cache_data
+def barre_brics(version_fichier: float = 0.0):
+    return D.sur_100_moyenne(donnees(version_fichier), list(BRICS), "BRICS")
 
 
 @st.cache_data
@@ -304,7 +309,7 @@ LEXIQUE = [
     ("Enquête auprès des ménages", "On interroge des familles : on sait combien de jeunes ont vraiment fini chaque niveau."),
     ("Chiffres des écoles", "Élèves arrivés en dernière année, comptés par les écoles. Les élèves en retard sont comptés en plus : le chiffre peut dépasser 100."),
     ("Mesuré / estimé / ancien", "Mesuré : enquête ou recensement. Estimé : calculé par un modèle quand la mesure manque. Ancien : mesure de plus de 5 ans."),
-    ("Pays africain typique / habitant typique", "Moyenne où chaque pays compte autant / moyenne où chaque pays pèse selon sa population."),
+    ("BRICS", "Brésil, Russie, Inde, Chine, Afrique du Sud, et depuis 2024 Égypte, Éthiopie, Iran, Émirats arabes unis, Indonésie. Moyenne simple : chaque pays compte autant."),
 ]
 
 with st.container(key="sec_plain_essentiel"):
@@ -331,18 +336,13 @@ with st.container(key="sec_plain_essentiel"):
 # Graphiques
 # ---------------------------------------------------------------------------
 def graphique_sur_100() -> go.Figure | None:
-    """Barre empilée horizontale « Sur 100 adultes » : pays, voisins, Afrique, Afrique du Sud, revenu élevé."""
+    """Barre empilée horizontale « Sur 100 adultes » : pays choisi, BRICS, pays à revenu élevé."""
     lignes = []
     if barre_pays:
         lignes.append((f"<b>{nom(pays)}</b>", barre_pays))
-    for v in voisins(pays):
-        if (b := D.sur_100_adultes(d, v)) is not None:
-            lignes.append((nom(v), b))
-    moy = barre_afrique(V)
+    moy = barre_brics(V)
     if moy:
-        lignes.append((f"Pays africain typique ({moy[1]} pays)", moy[0]))
-    if pays != "ZAF" and (b := D.sur_100_adultes(d, "ZAF")) is not None and "ZAF" not in voisins(pays):
-        lignes.append(("Afrique du Sud (contraste)", b))
+        lignes.append((f"BRICS ({moy[1]} pays)", moy[0]))
     if (b := D.sur_100_adultes(d, "HIC")) is not None:
         lignes.append(("Pays à revenu élevé", b))
     if not lignes:
@@ -409,13 +409,23 @@ def graphique_nuage() -> tuple[go.Figure, float, int]:
     return fig, r, len(t)
 
 
+def dernier_groupe(code: str, groupe: str) -> tuple[float, int] | None:
+    """Dernière valeur disponible de la moyenne d'un groupe (BRICS simple, revenu élevé publié)."""
+    m = moyenne_temps(code, groupe, False, V).dropna(subset=["valeur"])
+    if m.empty:
+        return None
+    return float(m["valeur"].iloc[-1]), int(m["annee"].iloc[-1])
+
+
 def graphique_halteres(code_v: str, code_c: str, titre: str) -> go.Figure | None:
-    rangs = [(pays, True)] + [(v, False) for v in voisins(pays)]
     lignes = []
-    for p, principal in rangs:
-        vv, vc = derniere_valeur(d, code_v, p), derniere_valeur(d, code_c, p)
-        if vv and vc:
-            lignes.append((nom(p), principal, vc.valeur, vv.valeur, max(vv.annee, vc.annee)))
+    vv, vc = derniere_valeur(d, code_v, pays), derniere_valeur(d, code_c, pays)
+    if vv and vc:
+        lignes.append((nom(pays), True, vc.valeur, vv.valeur, max(vv.annee, vc.annee)))
+    for groupe, nom_g in (("BRICS", "BRICS (moyenne)"), ("REVENU_ELEVE", "Pays à revenu élevé")):
+        gv, gc = dernier_groupe(code_v, groupe), dernier_groupe(code_c, groupe)
+        if gv and gc:
+            lignes.append((nom_g, False, gc[0], gv[0], max(gv[1], gc[1])))
     if not lignes:
         return None
     lignes = lignes[::-1]
@@ -446,20 +456,11 @@ def graphique_halteres(code_v: str, code_c: str, titre: str) -> go.Figure | None
 
 
 def graphique_temps(code: str, ponderee: bool, scenario: str) -> tuple[go.Figure, str | None]:
-    """Petit graphique en lignes depuis 2000 : pays, voisins (gris fin), Afrique, BRICS, revenu élevé."""
+    """Petit graphique en lignes depuis 2000 : pays choisi, BRICS, pays à revenu élevé."""
     fig = go.Figure()
-    for v in voisins(pays):
-        s = serie(d, code, v).dropna()
-        s = s[s.index >= 2000]
-        if not s.empty:
-            fig.add_trace(go.Scatter(x=s.index, y=s.values, mode="lines", showlegend=False,
-                                     line=dict(color=COULEURS["voisin"], width=1), opacity=.8,
-                                     hovertemplate=f"{nom(v)} : %{{y:.0f}} % (%{{x}})<extra></extra>"))
     for groupe, couleur, nom_g in (("REVENU_ELEVE", COULEURS["REVENU_ELEVE"], "Pays à revenu élevé"),
-                                   ("BRICS", COULEURS["BRICS"], "BRICS (moyenne simple)"),
-                                   ("AFRIQUE", COULEURS["AFRIQUE"],
-                                    "Habitant africain typique" if ponderee else "Pays africain typique")):
-        m = moyenne_temps(code, groupe, ponderee and groupe == "AFRIQUE", V)
+                                   ("BRICS", COULEURS["BRICS"], "BRICS (moyenne simple)")):
+        m = moyenne_temps(code, groupe, False, V)
         if m.empty or m["valeur"].notna().sum() == 0:
             continue
         n_txt = [f"{int(n)} pays sur {int(t)}" if pd.notna(n) else "agrégat publié par la Banque mondiale"
@@ -522,7 +523,7 @@ with st.container(key="sec_alt_comprendre"):
     st.markdown(design.titre_section("02", "Comprendre", "Ce que les chiffres", "racontent vraiment."),
                 unsafe_allow_html=True)
     st.markdown('<p class="guide">Touchez un sujet pour changer les explications et les graphiques. '
-                "Les courbes d'évolution depuis 2000 (comparées à l'Afrique, aux BRICS et aux pays riches) "
+                "Les courbes d'évolution depuis 2000 (comparées aux BRICS et aux pays à revenu élevé) "
                 "sont juste après, dans la partie 03.</p>",
                 unsafe_allow_html=True)
     cle = st.segmented_control("Sujet", list(SUJETS), key="sujet", label_visibility="collapsed",
@@ -539,7 +540,7 @@ with st.container(key="sec_alt_comprendre"):
             st.markdown('<h4 class="petit-titre">Sur 100 adultes de 15 ans et plus</h4>', unsafe_allow_html=True)
             st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG_GRAPHE, key="sur100")
             exemples = []
-            for code_b in ([pays] if pays == "ZAF" else ["ZAF", pays]):
+            for code_b in [pays]:
                 b_ = D.sur_100_adultes(d, code_b)
                 u_ = derniere_valeur(d, "SL.UEM.TOTL.ZS", code_b)
                 if b_ and u_:
@@ -663,11 +664,7 @@ st.markdown('<div id="evolution"></div>', unsafe_allow_html=True)
 with st.container(key="sec_plain_comparer"):
     st.markdown(design.titre_section("03", "Comparer", f"{nom(pays)} et les autres,",
                                      "depuis 2000."), unsafe_allow_html=True)
-    choix = st.segmented_control("Moyenne africaine", ["simple", "ponderee"], default="simple", key="moyenne",
-                                 format_func=lambda k: "Pays africain typique" if k == "simple" else "Habitant africain typique",
-                                 help="Pays typique : chaque pays compte autant. Habitant typique : chaque pays pèse "
-                                      "selon sa population.") or "simple"
-    ponderee = choix == "ponderee"
+    ponderee = False
     codes_temps = sujet["temps"]
     if set(codes_temps) & AVEC_CRISE:
         scenario = st.segmented_control(
@@ -678,10 +675,8 @@ with st.container(key="sec_plain_comparer"):
     else:
         scenario = "sans"
     st.markdown(design.legende([(COULEURS["pays"], nom(pays), "plein"),
-                                (COULEURS["AFRIQUE"], "Pays africain typique" if not ponderee else "Habitant africain typique", "plein"),
                                 (COULEURS["BRICS"], "BRICS", "plein"),
-                                (COULEURS["REVENU_ELEVE"], "Pays à revenu élevé", "plein"),
-                                (COULEURS["voisin"], libelle_voisins(pays), "fin")]), unsafe_allow_html=True)
+                                (COULEURS["REVENU_ELEVE"], "Pays à revenu élevé", "plein")]), unsafe_allow_html=True)
     if scenario == "avec":
         st.markdown('<div class="avis-crise"><b>Scénario « si une crise arrive »</b> : on suppose une crise '
                     "l'an prochain, avec l'effet moyen des crises passées en Afrique. C'est un ordre de grandeur, "
@@ -707,9 +702,8 @@ with st.container(key="sec_plain_comparer"):
         st.markdown(f'<p class="rupture">{n_}</p>', unsafe_allow_html=True)
     st.markdown('<p class="avertissement"><b>À savoir sur les moyennes.</b> BRICS : composition de 2024 '
                 "(10 membres) appliquée à toutes les années, même avant leur adhésion. Pays à revenu élevé : "
-                "moyenne publiée par la Banque mondiale, pondérée par la population ; les moyennes africaine et "
-                "BRICS sont des moyennes simples (chaque pays compte autant), sauf si vous choisissez "
-                "« habitant africain typique ».</p>", unsafe_allow_html=True)
+                "moyenne publiée par la Banque mondiale, pondérée par la population ; la moyenne des "
+                "BRICS est une moyenne simple (chaque pays compte autant).</p>", unsafe_allow_html=True)
     st.markdown('<p class="avertissement">Trait épais : le pays choisi. Tirets et zone claire : <b>projection, pas '
                 "une certitude</b> (8 chances sur 10 d'être dans la zone). Une année est masquée quand moins de 70 % "
                 "des pays d'un groupe ont un chiffre ; touchez une courbe pour voir combien de pays sont comptés. "
@@ -751,7 +745,7 @@ FAQ = [
     ("Pourquoi certains chiffres dépassent 100 % ?", "Les élèves en retard ou redoublants sont comptés en plus des enfants qui ont l'âge normal. Ce n'est donc pas un vrai pourcentage d'enfants."),
     ("Une projection, c'est une prévision ?", "Non : c'est la tendance passée prolongée, avec une fourchette. Environ une fois sur cinq, la réalité en sort."),
     ("Pourquoi des chiffres anciens ?", "Certaines mesures viennent d'enquêtes réalisées tous les 5 à 10 ans. Nous affichons toujours l'année, plutôt que d'inventer un chiffre récent."),
-    ("Quelle moyenne africaine croire ?", "La moyenne « pays typique » donne le même poids à chaque pays ; la moyenne « habitant typique » pèse selon la population. Les deux sont justes, mais elles ne répondent pas à la même question."),
+    ("Pourquoi comparer aux BRICS et aux pays à revenu élevé ?", "Les BRICS sont de grands pays émergents : ils montrent où peut mener un développement rapide. Les pays à revenu élevé montrent l'horizon. La moyenne des BRICS donne le même poids à chaque pays ; celle des pays à revenu élevé est publiée par la Banque mondiale et pèse selon la population."),
     ("D'où viennent les chiffres ?", "De la Banque mondiale et de l'Organisation internationale du Travail. Touchez un chiffre pour voir sa source et son année."),
 ]
 
