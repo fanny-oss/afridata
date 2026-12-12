@@ -2,6 +2,10 @@
 
 **Les chiffres du développement en Afrique, et ce qu'ils ne disent pas.**
 
+[![Ouvrir l'application](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://afridata.streamlit.app)
+
+👉 **Version web, sans installation : https://afridata.streamlit.app**
+
 AfriData est une application web gratuite, en français, pour un public non spécialiste.
 Pour chacun des 54 pays africains, elle met côte à côte un chiffre souvent cité et un
 chiffre qui raconte une autre histoire :
@@ -23,6 +27,9 @@ quand l'effet est mesurable, un scénario « si une crise arrive ».
 | Téléphone | Ordinateur |
 |---|---|
 | <img src="docs/captures/mobile.png" width="260"> | <img src="docs/captures/ordinateur.png" width="520"> |
+
+## Pour le professeur
+Note de rendu (problème, données, programme, limites) : [`docs/note-de-rendu.md`](docs/note-de-rendu.md).
 
 ## Sources
 - **Banque mondiale**, World Development Indicators, API v2 (licence CC BY 4.0) : source principale.
