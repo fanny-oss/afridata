@@ -1,0 +1,32 @@
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+# Identité « Papier et sapin » (voir src/design.py). Polices Google Fonts avec repli système.
+[theme]
+font = "DM Sans:https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap, Inter, system-ui, sans-serif"
+headingFont = "Manrope:https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700&display=swap, Inter, system-ui, sans-serif"
+headingFontWeights = [500, 500, 600, 600, 600, 600]
+baseRadius = "10px"
+buttonRadius = "10px"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#183C35"
+backgroundColor = "#F7F6F0"
+secondaryBackgroundColor = "#EBECE4"
+textColor = "#183C35"
+borderColor = "#D9DDD3"
+linkColor = "#B4512C"
+codeBackgroundColor = "#EBECE4"
+
+[theme.dark]
+primaryColor = "#8FD0B8"
+backgroundColor = "#0F1D1A"
+secondaryBackgroundColor = "#172A25"
+textColor = "#EEF0E8"
+borderColor = "#2B4039"
+linkColor = "#E57C55"
+codeBackgroundColor = "#172A25"
